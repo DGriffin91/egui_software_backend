@@ -6,9 +6,12 @@ use image::ImageBuffer;
 use crate::{BufferMutRef, EguiSoftwareRender};
 
 impl TestRenderer for EguiSoftwareRender {
-    fn handle_delta(&mut self, delta: &TexturesDelta) {
+    fn handle_delta(&mut self, delta: &mut TexturesDelta) {
         self.set_textures(delta);
         self.free_textures(delta);
+
+        //Egui panics on drop later if this isn't cleared.
+        delta.clear();
     }
 
     fn render(

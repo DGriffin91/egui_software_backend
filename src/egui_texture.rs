@@ -77,6 +77,14 @@ impl EguiTexture {
             egui::TextureWrapMode::MirroredRepeat => vec2(mirror(uv.x), mirror(uv.y)),
         };
 
+        if self.options.magnification == TextureFilter::Nearest {
+            // Nearest picks the texel that contains the sample,
+            // without the half texel offset used for bilinear.
+            let x = ((uv.x * w).floor() as i32).max(0).min(self.width_extent) as usize;
+            let y = ((uv.y * h).floor() as i32).max(0).min(self.height_extent) as usize;
+            return self.data[x + (y * self.width)];
+        }
+
         let sx = uv.x * w - 0.5;
         let sy = uv.y * h - 0.5;
 
@@ -95,7 +103,7 @@ impl EguiTexture {
 
         let c00 = self.data[(x0c as usize) + (y0c as usize) * self.width];
 
-        if self.options.magnification == TextureFilter::Nearest || (fx == 0.0 && fy == 0.0) {
+        if fx == 0.0 && fy == 0.0 {
             // if these are 0 the px at 0,0 will have full influence. Equivalent to nearest sampling.
             return c00;
         }

@@ -223,7 +223,8 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
         );
 
         let egui_app = (self.egui_app_factory)(self.egui_context.clone());
-        let fullscreen = self.config.viewport_builder.fullscreen.unwrap_or_default();
+        let fullscreen = self.config.viewport_builder.fullscreen.unwrap_or_default()
+            || self.config.viewport_builder.monitor.is_some();
         let visible = self.config.viewport_builder.visible.unwrap_or(true);
 
         Ok(RunningEguiAppState {
@@ -477,7 +478,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                     .extend_from_slice(self.input_events.as_slice());
                 self.input_events.clear();
 
-                let full_output = self.egui_context.run_ui(raw_input, |ui| {
+                let mut full_output = self.egui_context.run_ui(raw_input, |ui| {
                     self.egui_app.ui(ui, &mut self.software_backend);
 
                     self.egui_context.viewport(|r| {
@@ -585,6 +586,18 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                                             .set_fullscreen(Some(Fullscreen::Borderless(None)))
                                     }
                                 }
+                                ViewportCommand::SetMonitor(idx) => {
+                                    if let Some(monitor) =
+                                        self.window.available_monitors().nth(*idx)
+                                    {
+                                        self.fullscreen = true;
+                                        if self.visible {
+                                            self.window.set_fullscreen(Some(
+                                                Fullscreen::Borderless(Some(monitor)),
+                                            ))
+                                        }
+                                    }
+                                }
                                 ViewportCommand::Decorations(dec) => {
                                     self.window.set_decorations(*dec)
                                 }
@@ -680,6 +693,9 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                                 ViewportCommand::StartDrag => {
                                     //UNSUPPORTED
                                 }
+                                ViewportCommand::RequestPaintWhileHidden => {
+                                    //UNSUPPORTED
+                                }
                             }
 
                             if die {
@@ -718,6 +734,9 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                     &full_output.textures_delta,
                     full_output.pixels_per_point,
                 );
+
+                //Egui asserts this in the drop impl of TextureDelta.
+                full_output.textures_delta.clear();
 
                 buffer
                     .present()
@@ -763,7 +782,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
 ///         backend.set_capture_frame_time(true);
 ///
 ///
-///        egui::CentralPanel::default().show_inside(ui, |ui| {
+///        egui::CentralPanel::default().show(ui, |ui| {
 ///        ui.label(format!(
 ///           "Frame Time {}ms",
 ///            backend.last_frame_time().unwrap_or_default().as_millis()
@@ -870,6 +889,7 @@ impl SoftwareBackendAppConfiguration {
             window_level: None,
             mouse_passthrough: None,
             window_type: None,
+            monitor: None,
         };
 
         Self {
@@ -935,6 +955,12 @@ impl SoftwareBackendAppConfiguration {
     /// See egui::viewport::ViewportBuilder. This is a convenience function that sets the field.
     pub const fn fullscreen(mut self, fullscreen: Option<bool>) -> Self {
         self.viewport_builder.fullscreen = fullscreen;
+        self
+    }
+
+    /// See egui::viewport::ViewportBuilder. This is a convenience function that sets the field.
+    pub const fn monitor(mut self, monitor: Option<usize>) -> Self {
+        self.viewport_builder.monitor = monitor;
         self
     }
 
