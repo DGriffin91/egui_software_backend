@@ -9,7 +9,7 @@
 //!let mut demo = egui_demo_lib::DemoWindows::default();
 //!let mut sw_render = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
 //!
-//!let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+//!let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
 //!    demo.ui(ui);
 //!});
 //!
@@ -21,6 +21,7 @@
 //!    &out.textures_delta,
 //!    out.pixels_per_point,
 //!);
+//!out.textures_delta.clear();
 //!```
 //!
 //! ## Usage with optional winit backend:
@@ -41,7 +42,7 @@
 //!
 //!    impl egui_software_backend::App for EguiApp {
 //!        fn ui(&mut self, ui: &mut egui::Ui, _backend: &mut SoftwareBackend) {
-//!            egui::CentralPanel::default().show_inside(ui, |ui| {
+//!            egui::CentralPanel::default().show(ui, |ui| {
 //!                ui.label("Hello World!");
 //!            });
 //!        }
@@ -76,7 +77,7 @@ extern crate std;
 
 use core::ops::Range;
 
-use alloc::{borrow::Cow, vec, vec::Vec};
+use alloc::{vec, vec::Vec};
 
 use egui::{Color32, Mesh, Pos2, Vec2, vec2};
 
@@ -212,7 +213,7 @@ impl EguiSoftwareRender {
     ///
     /// # Arguments
     /// * `paint_jobs` - List of `egui::ClippedPrimitive` from egui to be rendered.
-    /// * `textures_delta` - The change in egui textures since last frame
+    /// * `textures_delta` - The change in egui textures since last frame. It is the responsibility of the caller to clear the TexturesDelta afterward.
     /// * `pixels_per_point` - The number of physical pixels for each logical point.
     pub fn render(
         &mut self,
@@ -241,7 +242,7 @@ impl EguiSoftwareRender {
     /// * `width` - The width of the output in pixels. Must match final output buffer dimensions.
     /// * `height` - The height of the output in pixels. Must match final output buffer dimensions.
     /// * `paint_jobs` - List of `egui::ClippedPrimitive` from egui to be rendered.
-    /// * `textures_delta` - The change in egui textures since last frame
+    /// * `textures_delta` - The change in egui textures since last frame. It is the responsibility of the caller to clear the TexturesDelta afterward.
     /// * `pixels_per_point` - The number of physical pixels for each logical point.
     pub fn render_to_canvas(
         &mut self,
@@ -449,6 +450,11 @@ impl EguiSoftwareRender {
                     log::error!("egui::epaint::Primitive::Callback(PaintCallback) not supported");
                     continue;
                 }
+                egui::epaint::Primitive::Clear(_) => {
+                    #[cfg(feature = "log")]
+                    log::error!("egui::epaint::Primitive::Clear(Rect) not supported");
+                    continue;
+                }
             };
 
             if input_mesh.vertices.is_empty() || input_mesh.indices.is_empty() {
@@ -598,6 +604,11 @@ impl EguiSoftwareRender {
                             log::error!(
                                 "egui::epaint::Primitive::Callback(PaintCallback) not supported"
                             );
+                            return CacheUpdate::None;
+                        }
+                        egui::epaint::Primitive::Clear(_) => {
+                            #[cfg(feature = "log")]
+                            log::error!("egui::epaint::Primitive::Clear(Rect) not supported");
                             return CacheUpdate::None;
                         }
                     };
@@ -880,41 +891,43 @@ impl EguiSoftwareRender {
     fn set_textures(&mut self, textures_delta: &egui::TexturesDelta) {
         #[cfg(feature = "raster_stats")]
         let start = std::time::Instant::now();
-        for (id, delta) in &textures_delta.set {
-            if delta.options.magnification != delta.options.minification {
-                // Would need helper lanes to impl?
-                #[cfg(feature = "log")]
-                log::warn!(
-                    "TextureOptions magnification and minification not matching is unsupported."
-                );
-            }
-            let pixels = match &delta.image {
-                egui::ImageData::Color(image) => {
-                    assert_eq!(image.width() * image.height(), image.pixels.len());
-                    Cow::Borrowed(&image.pixels)
+        for (id, deltas) in &textures_delta.set {
+            for delta in deltas {
+                if delta.options.magnification != delta.options.minification {
+                    // Would need helper lanes to impl?
+                    #[cfg(feature = "log")]
+                    log::warn!(
+                        "TextureOptions magnification and minification not matching is unsupported."
+                    );
                 }
-            };
-            let size = delta.image.size();
-            if let Some(pos) = delta.pos {
-                if let Some(texture) = self.textures.get_mut(id) {
-                    for y in 0..size[1] {
-                        for x in 0..size[0] {
-                            let src_pos = x + y * size[0];
-                            let dest_pos = (x + pos[0]) + (y + pos[1]) * texture.width;
-                            texture.data[dest_pos] = match self.output_field_order {
-                                ColorFieldOrder::Rgba => pixels[src_pos].to_array(),
-                                ColorFieldOrder::Bgra => {
-                                    swizzle_rgba_bgra(pixels[src_pos].to_array())
-                                }
-                            };
+                let pixels = match &delta.image {
+                    egui::ImageData::Color(image) => {
+                        assert_eq!(image.width() * image.height(), image.pixels().len());
+                        image.pixels()
+                    }
+                };
+                let size = delta.image.resolution();
+                if let Some(pos) = delta.pos {
+                    if let Some(texture) = self.textures.get_mut(id) {
+                        for y in 0..size[1] {
+                            for x in 0..size[0] {
+                                let src_pos = x + y * size[0];
+                                let dest_pos = (x + pos[0]) + (y + pos[1]) * texture.width;
+                                texture.data[dest_pos] = match self.output_field_order {
+                                    ColorFieldOrder::Rgba => pixels[src_pos].to_array(),
+                                    ColorFieldOrder::Bgra => {
+                                        swizzle_rgba_bgra(pixels[src_pos].to_array())
+                                    }
+                                };
+                            }
                         }
                     }
-                }
-            } else {
-                let new_texture =
-                    EguiTexture::new(self.output_field_order, delta.options, size, &pixels);
+                } else {
+                    let new_texture =
+                        EguiTexture::new(self.output_field_order, delta.options, size, pixels);
 
-                self.textures.insert(*id, new_texture);
+                    self.textures.insert(*id, new_texture);
+                }
             }
         }
         #[cfg(feature = "raster_stats")]

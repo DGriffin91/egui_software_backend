@@ -15,8 +15,8 @@ let ctx = egui::Context::default();
 let mut demo = egui_demo_lib::DemoWindows::default();
 let mut sw_render = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
 
-let out = ctx.run(egui::RawInput::default(), |ctx| {
-    demo.ui(ctx);
+let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+    demo.ui(ui);
 });
 
 let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -27,6 +27,9 @@ sw_render.render(
     &out.textures_delta,
     out.pixels_per_point,
 );
+
+// Egui panics if this isnt cleared.
+out.textures_delta.clear();
 ```
 
 ## winit quickstart
@@ -45,7 +48,7 @@ impl EguiApp {
 
 impl egui_software_backend::App for EguiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _backend: &mut SoftwareBackend) {
-        egui::CentralPanel::default().show_inside(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.label("Hello World!");
         });
     }
@@ -70,6 +73,7 @@ fn main() {
 ## egui version mapping
 | egui_software_backend | egui   |
 |-----------------------|--------|
+| 0.0.4                 | 0.38.X |
 | 0.0.3                 | 0.34.X |
 | 0.0.2                 | 0.33.X |
 | 0.0.1                 | 0.33.X |
